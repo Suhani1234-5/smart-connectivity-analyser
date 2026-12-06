@@ -308,6 +308,7 @@ async function initializeApplication() {
     updateDashboard();
     updateApplicationReadiness();
     updateAIAnalysis();
+    void loadAIStatus();
     updateAISectionsFromBackend();
     loadConnectivityForecast();
     updateNetworkRecommendation();
@@ -323,6 +324,9 @@ async function initializeApplication() {
 
 function setupButtons() {
     $("startTest")?.addEventListener("click", startNetworkTest);
+    $("recalibrateAnomalyThreshold")?.addEventListener("click", () => {
+        void recalibrateAnomalyThreshold();
+    });
     $("cancelNetworkTest")?.addEventListener("click", cancelNetworkTest);
 
     $("exportCSV")?.addEventListener(
@@ -4493,6 +4497,101 @@ function renderAnomalyExplanation(explanation) {
     list.hidden = false;
 }
 
+function renderAIAnomalyStatus(status) {
+    const model = status?.anomaly_model || status || {};
+    const parts = [];
+    const threshold = safeNumber(model.threshold);
+    if (model.loaded === false) {
+        parts.push("Anomaly model is currently unavailable.");
+    } else if (threshold !== null) {
+        parts.push(`Threshold: ${threshold.toFixed(6)}`);
+    }
+    if (model.threshold_source) parts.push(`Source: ${model.threshold_source}`);
+    if (model.threshold_method) parts.push(`Method: ${model.threshold_method}`);
+    if (model.artifact_version) parts.push(`Artifact: ${model.artifact_version}`);
+
+    const calibration = model.calibration || {};
+    if (Number.isFinite(Number(calibration.training_records)) &&
+        Number.isFinite(Number(calibration.validation_records))) {
+        parts.push(`Records: ${calibration.training_records} training / ${calibration.validation_records} validation`);
+    }
+    const stats = calibration.validation_error_statistics;
+    if (stats && safeNumber(stats.mean) !== null) {
+        const mean = Number(stats.mean).toFixed(6);
+        const std = safeNumber(stats.std);
+        parts.push(`Validation error mean: ${mean}${std === null ? "" : ` (SD ${std.toFixed(6)})`}`);
+    }
+    setText("anomalyCalibrationStatus", parts.length
+        ? parts.join(" · ")
+        : "Calibration details are not available yet.");
+}
+
+async function loadAIStatus() {
+    try {
+        const response = await fetch(`${API_BASE}/ai/status`, { cache: "no-store" });
+        const payload = await response.json().catch(() => null);
+        if (!response.ok || !payload) {
+            throw new Error(payload?.detail || "Could not load AI model status.");
+        }
+        renderAIAnomalyStatus(payload);
+        return payload;
+    } catch (error) {
+        setText("anomalyCalibrationStatus", error.message || "AI status is unavailable.");
+        return null;
+    }
+}
+
+async function recalibrateAnomalyThreshold() {
+    const button = $("recalibrateAnomalyThreshold");
+    const originalLabel = button?.textContent || "Recalibrate anomaly threshold";
+    if (button?.disabled) return;
+
+    if (button) {
+        button.disabled = true;
+        button.textContent = "Recalibrating…";
+        button.setAttribute?.("aria-busy", "true");
+    }
+    setText("anomalyCalibrationStatus", "Recalibration is running. Training and publishing the new artifact set may take a few minutes.");
+
+    try {
+        const token = $("anomalyCalibrationToken")?.value?.trim();
+        if (!token) {
+            throw new Error("Enter the administrator recalibration token first.");
+        }
+        const response = await fetch(`${API_BASE}/ai/anomaly/calibrate`, {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                "X-Anomaly-Calibration-Token": token
+            },
+            cache: "no-store"
+        });
+        const payload = await response.json().catch(() => null);
+        if (!response.ok || !payload?.success) {
+            throw new Error(payload?.detail || payload?.message || "Anomaly threshold recalibration failed.");
+        }
+
+        if (payload.anomaly_model) renderAIAnomalyStatus(payload.anomaly_model);
+        await loadAIStatus();
+        const version = payload.anomaly_model?.artifact_version ||
+            payload.report?.artifacts?.version;
+        setText("anomalyCalibrationStatus",
+            version
+                ? `Recalibration completed. Published artifact version: ${version}.`
+                : "Recalibration completed and the new artifact set was published.");
+        return payload;
+    } catch (error) {
+        setText("anomalyCalibrationStatus", error.message || "Anomaly threshold recalibration failed.");
+        return null;
+    } finally {
+        if (button) {
+            button.disabled = false;
+            button.textContent = originalLabel;
+            button.removeAttribute?.("aria-busy");
+        }
+    }
+}
+
 async function updateAISectionsFromBackend() {
     try {
         const response = await fetch(
@@ -5474,6 +5573,9 @@ if (typeof module !== "undefined" && module.exports) {
         updateNetworkStatus,
         handleConnectivityTransition,
         formatAnomalyMetric,
+        renderAIAnomalyStatus,
+        loadAIStatus,
+        recalibrateAnomalyThreshold,
         loadNetworkHistory,
         historyFiltersActive,
         resolveHistoryEmptyState,

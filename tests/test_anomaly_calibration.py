@@ -1010,3 +1010,140 @@ def test_cli_label_formats(tmp_path):
     invalid.write_text(json.dumps({"bad": "yes"}), encoding="utf-8")
     with pytest.raises(ValueError):
         calibrate_anomaly.load_labels(invalid)
+
+
+
+# ------------------------------------------------------------
+# Dashboard-triggered recalibration API (issue #152)
+# ------------------------------------------------------------
+
+def test_recalibration_api_publishes_and_returns_calibration_report(
+    client, records, monkeypatch, isolated_main
+):
+    report = {
+        "success": True,
+        "saved": True,
+        "training_records": 48,
+        "validation_records": 12,
+        "training_period": {"start": records[0]["timestamp"], "end": records[47]["timestamp"]},
+        "validation_period": {"start": records[48]["timestamp"], "end": records[-1]["timestamp"]},
+        "final_training_loss": 0.012,
+        "validation_error_statistics": {"mean": 0.02, "std": 0.003},
+        "selected": {
+            "method": "percentile(q=95)",
+            "threshold": 0.031,
+            "validation": {"records_above_threshold": 1, "percent_above_threshold": 8.3},
+        },
+        "artifacts": {"version": "000123-20261205T100000Z"},
+    }
+    calls = {}
+
+    def fake_calibrate(config, **kwargs):
+        calls["config"] = config
+        calls.update(kwargs)
+        return report
+
+    def fake_reload():
+        main.ai_anomaly_threshold = 0.031
+        main.ai_anomaly_threshold_info = {
+            "source": "validation_calibration",
+            "method": "percentile(q=95)",
+            "calibration": {
+                "training_records": 48,
+                "validation_records": 12,
+            },
+            "artifact_version": "000123-20261205T100000Z",
+            "artifact_message": None,
+        }
+        return True, "reloaded"
+
+    monkeypatch.setenv("ANOMALY_CALIBRATION_TOKEN", "test-calibration-token")
+    monkeypatch.setattr(main, "_anomaly_calibration_requests", {})
+    monkeypatch.setattr(main, "AI_MODELS_READY", True)
+    monkeypatch.setattr(main, "ai_anomaly_model", object())
+    monkeypatch.setattr(main, "ai_scaler", {"mean": [], "scale": []})
+    monkeypatch.setattr(main, "load_network_data", lambda **_kwargs: records)
+    monkeypatch.setattr(main, "calibrate_anomaly_model", fake_calibrate)
+    monkeypatch.setattr(main, "load_ai_models", fake_reload)
+
+    response = client.post(
+        "/api/ai/anomaly/calibrate",
+        headers={"X-Anomaly-Calibration-Token": "test-calibration-token"},
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["success"] is True
+    assert payload["report"]["selected"]["threshold"] == 0.031
+    assert payload["anomaly_model"]["threshold"] == 0.031
+    assert payload["anomaly_model"]["artifact_version"] == "000123-20261205T100000Z"
+    assert payload["anomaly_model"]["calibration"]["validation_error_statistics"]["mean"] == 0.02
+    assert calls["save"] is True
+    assert calls["data"] == records
+    assert calls["artifact_dir"] == isolated_main
+
+
+def test_recalibration_api_returns_422_when_history_is_insufficient(
+    client, records, monkeypatch
+):
+    monkeypatch.setenv("ANOMALY_CALIBRATION_TOKEN", "test-calibration-token")
+    monkeypatch.setattr(main, "_anomaly_calibration_requests", {})
+    monkeypatch.setattr(main, "AI_MODELS_READY", True)
+    monkeypatch.setattr(main, "ai_anomaly_model", object())
+    monkeypatch.setattr(main, "ai_scaler", {"mean": [], "scale": []})
+    monkeypatch.setattr(main, "load_network_data", lambda **_kwargs: records)
+    monkeypatch.setattr(
+        main,
+        "calibrate_anomaly_model",
+        lambda *_args, **_kwargs: {
+            "success": False,
+            "message": "Insufficient data: need more complete records.",
+        },
+    )
+
+    response = client.post(
+        "/api/ai/anomaly/calibrate",
+        headers={"X-Anomaly-Calibration-Token": "test-calibration-token"},
+    )
+
+    assert response.status_code == 422
+    assert "Insufficient data" in response.json()["detail"]
+
+
+def test_recalibration_api_rejects_unavailable_model(client, monkeypatch):
+    monkeypatch.setenv("ANOMALY_CALIBRATION_TOKEN", "test-calibration-token")
+    monkeypatch.setattr(main, "_anomaly_calibration_requests", {})
+    monkeypatch.setattr(main, "AI_MODELS_READY", False)
+    monkeypatch.setattr(main, "ai_anomaly_model", None)
+    monkeypatch.setattr(main, "ai_scaler", None)
+
+    response = client.post(
+        "/api/ai/anomaly/calibrate",
+        headers={"X-Anomaly-Calibration-Token": "test-calibration-token"},
+    )
+
+    assert response.status_code == 503
+
+
+
+def test_recalibration_api_requires_admin_token(client, monkeypatch):
+    monkeypatch.setenv("ANOMALY_CALIBRATION_TOKEN", "expected-secret")
+    monkeypatch.setattr(main, "_anomaly_calibration_requests", {})
+
+    response = client.post("/api/ai/anomaly/calibrate")
+
+    assert response.status_code == 401
+
+
+def test_recalibration_api_is_rate_limited_per_client(client, monkeypatch):
+    monkeypatch.setenv("ANOMALY_CALIBRATION_TOKEN", "expected-secret")
+    monkeypatch.setattr(main, "_anomaly_calibration_requests", {})
+    monkeypatch.setattr(main, "AI_MODELS_READY", False)
+    headers = {"X-Anomaly-Calibration-Token": "expected-secret"}
+
+    first = client.post("/api/ai/anomaly/calibrate", headers=headers)
+    second = client.post("/api/ai/anomaly/calibrate", headers=headers)
+
+    assert first.status_code == 503
+    assert second.status_code == 429
+    assert int(second.headers["Retry-After"]) > 0
