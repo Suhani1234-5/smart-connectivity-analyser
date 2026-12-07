@@ -109,8 +109,10 @@ smart-connectivity-analyser/
 ├── css/
 │   └── style.css
 ├── docs/
+│   ├── development-setup.md
 │   ├── diagnostic-json-export.md
 │   ├── diagnostic-progress.md
+│   ├── keyboard-accessibility.md
 │   └── model-benchmark.md
 ├── js/
 │   ├── connectivity-score.js
@@ -130,7 +132,7 @@ The SQLite database (network_history.db) is created in the project root when the
 
 ## Requirements
 
-- Python version compatible with the pinned packages in requirements.txt.
+- Python 3.13 (64-bit). The pinned dependencies in requirements.txt are tested against Python 3.13 in CI (see `.github/workflows/tests.yml`).
 - pip.
 - Node.js 18 or newer for JavaScript tests.
 - A modern browser.
@@ -155,7 +157,7 @@ cd smart-connectivity-analyser
 **Windows PowerShell**
 
 ~~~powershell
-python -m venv .venv
+py -3.13 -m venv .venv
 .\\.venv\\Scripts\\Activate.ps1
 ~~~
 
@@ -164,7 +166,7 @@ If PowerShell prevents activation, call the environment's interpreter directly (
 **macOS / Linux**
 
 ~~~bash
-python3 -m venv .venv
+python3.13 -m venv .venv
 source .venv/bin/activate
 ~~~
 
