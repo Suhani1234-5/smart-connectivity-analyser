@@ -745,3 +745,52 @@ def test_stream_on_unsupported_platform_rejects_selection_but_allows_automatic(m
     assert automatic.status_code == 200
     assert "event: result" in automatic.text
     assert calls == [None]
+
+
+def test_automatic_retry_works_after_selected_interface_disappears(monkeypatch, client):
+    adapters = _connected_eth0()
+    _install_snapshot(monkeypatch, adapters=adapters)
+    commands = _fake_ping(monkeypatch, LINUX_OUTPUT)
+
+    # The adapter disappears after it was previously discovered.
+    adapters.clear()
+
+    selected = client.get(
+        "/api/network-quality", params={"interface": "eth0"}
+    )
+
+    assert selected.status_code == 400
+    assert "no longer available" in selected.json()["detail"]
+    assert commands == []
+
+    # A retry without an explicit interface safely uses the system default.
+    automatic = client.get("/api/network-quality")
+
+    assert automatic.status_code == 200
+    assert automatic.json()["method"] == "icmp"
+    assert len(commands) == 1
+    assert "-I" not in commands[0]
+
+
+def test_discovery_runtime_failure_does_not_break_automatic_diagnostics(
+    monkeypatch, client
+):
+    monkeypatch.setattr(main.platform, "system", lambda: "Linux")
+    monkeypatch.setattr(main, "psutil", _BrokenPsutil)
+    commands = _fake_ping(monkeypatch, LINUX_OUTPUT)
+
+    # Interface discovery degrades to the automatic-only option.
+    interfaces = client.get("/api/network-interfaces")
+
+    assert interfaces.status_code == 200
+    assert interfaces.json()["supported"] is False
+    assert [item["id"] for item in interfaces.json()["interfaces"]] == ["auto"]
+
+    # Diagnostics remain available and do not attempt to bind an adapter.
+    response = client.get("/api/network-quality")
+
+    assert response.status_code == 200
+    assert response.json()["method"] == "icmp"
+    assert len(commands) == 1
+    assert "-I" not in commands[0]
+
