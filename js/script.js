@@ -321,18 +321,26 @@ async function initializeApplication() {
    BUTTONS + NETWORK EVENTS
    ========================================================= */
 
+function closeExportDropdown(button) {
+    const dropdown = button.closest(".export-dropdown");
+    if (!dropdown) return;
+
+    dropdown.open = false;
+    dropdown.querySelector("summary")?.focus();
+}
+
 function setupButtons() {
     $("startTest")?.addEventListener("click", startNetworkTest);
     $("cancelNetworkTest")?.addEventListener("click", cancelNetworkTest);
 
-    $("exportCSV")?.addEventListener(
-        "click",
-        exportHistoryToCSV
-    );
-    $("exportJSON")?.addEventListener(
-      "click",
-       exportDiagnosticToJSON
-    );
+    $("exportCSV")?.addEventListener("click", (event) => {
+        closeExportDropdown(event.currentTarget);
+        exportHistoryToCSV();
+    });
+    $("exportJSON")?.addEventListener("click", (event) => {
+        closeExportDropdown(event.currentTarget);
+        exportDiagnosticToJSON();
+    });
 
     $("historyRetention")?.addEventListener("change", (event) => {
         void updateHistoryRetentionPolicy(event.target.value);
