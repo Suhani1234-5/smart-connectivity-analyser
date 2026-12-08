@@ -544,14 +544,23 @@
           <option value="packet_loss">Packet Loss</option>
         </select>
 
-                <button id="exportCSV" type="button" class="control-btn">
-          <i class="fa-solid fa-file-csv text-violet-600" aria-hidden="true"></i>
-          Export CSV
-        </button>
-        <button id="exportJSON" type="button" class="control-btn">
-          <i class="fa-solid fa-file-code text-violet-600" aria-hidden="true"></i>
-          Export JSON
-        </button>
+                <details class="export-dropdown">
+          <summary class="control-btn export-dropdown-trigger" aria-label="Export network data">
+            <i class="fa-solid fa-download text-violet-600" aria-hidden="true"></i>
+            <span>Export</span>
+            <i class="fa-solid fa-chevron-down export-dropdown-chevron" aria-hidden="true"></i>
+          </summary>
+          <div class="export-dropdown-menu" role="group" aria-label="Choose export format">
+            <button id="exportCSV" type="button" class="export-dropdown-option">
+              <i class="fa-solid fa-file-csv text-violet-600" aria-hidden="true"></i>
+              Export as CSV
+            </button>
+            <button id="exportJSON" type="button" class="export-dropdown-option">
+              <i class="fa-solid fa-file-code text-violet-600" aria-hidden="true"></i>
+              Export as JSON
+            </button>
+          </div>
+        </details>
       </div>
     </div>
 

@@ -27,6 +27,23 @@ const sampleHistory = [
   }
 ];
 
+async function downloadExport(page, optionId) {
+  const dropdown = page.locator(".export-dropdown");
+  const trigger = dropdown.locator("summary");
+  await trigger.click();
+  assert.equal(await dropdown.evaluate((element) => element.open), true);
+
+  const [download] = await Promise.all([
+    page.waitForEvent("download", { timeout: 10000 }),
+    dropdown.locator(`#${optionId}`).click()
+  ]);
+
+  assert.equal(await dropdown.evaluate((element) => element.open), false);
+  assert.equal(await trigger.evaluate((element) => element === document.activeElement), true);
+  assert.equal(await download.failure(), null);
+  return { filename: download.suggestedFilename(), content: fs.readFileSync(await download.path(), "utf8") };
+}
+
 async function openScenario(browser, scenario, viewport = { width: 1440, height: 1000 }) {
   const page = await browser.newPage({ viewport, deviceScaleFactor: 1 });
   let historyRetentionDays = null;
@@ -262,6 +279,42 @@ async function openScenario(browser, scenario, viewport = { width: 1440, height:
     assert.equal(await populated.locator("#historyEmptyState").isVisible(), false);
     assert.equal(await populated.locator("#historyErrorState").isVisible(), false);
     await populated.screenshot({ path: path.join(output, "issue-5-populated-history.png"), fullPage: true });
+    const csv = await downloadExport(populated, "exportCSV");
+    assert.match(csv.filename, /^connectivity-history-\d{4}-\d{2}-\d{2}\.csv$/);
+    const csvRows = csv.content.replace(/^\uFEFF/, "").split("\r\n");
+    assert.equal(csvRows[0], '"Timestamp","Download Mbps","Upload Mbps","Ping ms","Jitter ms","Packet Loss %","Connectivity Score"');
+    assert.deepEqual(csvRows.slice(1).sort(), sampleHistory.map((record) =>
+      [record.timestamp, record.download_mbps, record.upload_mbps, record.ping_ms,
+        record.jitter_ms, record.packet_loss, record.connectivity_score].map((value) => `"${value}"`).join(",")
+    ).sort());
+
+    // Seed a completed diagnostic so the export test does not run live network probes.
+    const diagnostic = {
+      timestamp: sampleHistory[0].timestamp,
+      networkType: "WiFi",
+      download: 24.5,
+      upload: 8.2,
+      ping: 42,
+      jitter: 4,
+      packetLoss: 0,
+      score: 78
+    };
+    await populated.evaluate((result) => { lastCompletedDiagnostic = result; }, diagnostic);
+
+    const json = await downloadExport(populated, "exportJSON");
+    assert.equal(json.filename, "connectivity-diagnostic-2026-11-09.json");
+    const report = JSON.parse(json.content);
+    assert.equal(report.schema_version, "1.0.0");
+    assert.equal(report.diagnostic.timestamp, diagnostic.timestamp);
+    assert.equal(report.diagnostic.status, "completed");
+    assert.deepEqual(report.metrics, {
+      download_mbps: 24.5,
+      upload_mbps: 8.2,
+      ping_ms: 42,
+      jitter_ms: 4,
+      packet_loss_percent: 0,
+      connectivity_score: 78
+    });
     await populated.close();
 
 
@@ -422,6 +475,7 @@ async function openScenario(browser, scenario, viewport = { width: 1440, height:
       document.querySelectorAll("#historyRecordsList input[data-history-id]").length === 0 &&
       document.querySelector("#historyRecordsList").textContent.includes("No records")
     );
+    await managed.locator(".export-dropdown > summary").click();
     await managed.locator("#exportCSV").click();
     assert.match(
       await managed.locator("#toast-message").innerText(),

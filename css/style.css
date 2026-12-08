@@ -1019,3 +1019,82 @@ select.control-btn {
 .map-retry-button[hidden] {
     display: none !important;
 }
+
+
+/* Network history export dropdown */
+.export-dropdown {
+  position: relative;
+  flex: 0 0 auto;
+}
+
+.export-dropdown-trigger {
+  list-style: none;
+  user-select: none;
+}
+
+.export-dropdown-trigger::-webkit-details-marker {
+  display: none;
+}
+
+.export-dropdown-trigger::marker {
+  content: "";
+}
+
+.export-dropdown-trigger:focus-visible,
+.export-dropdown-option:focus-visible {
+  outline: 3px solid rgba(139, 92, 246, .55);
+  outline-offset: 2px;
+}
+
+.export-dropdown-chevron {
+  font-size: .7rem;
+  transition: transform .2s ease;
+}
+
+.export-dropdown[open] .export-dropdown-chevron {
+  transform: rotate(180deg);
+}
+
+.export-dropdown-menu {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + .45rem);
+  right: 0;
+  display: grid;
+  min-width: 12rem;
+  padding: .35rem;
+  border: 1px solid rgba(139, 92, 246, .18);
+  border-radius: .85rem;
+  background: rgba(255, 255, 255, .98);
+  box-shadow: 0 12px 28px rgba(31, 38, 135, .16);
+}
+
+.export-dropdown-option {
+  display: flex;
+  width: 100%;
+  min-height: 42px;
+  align-items: center;
+  gap: .65rem;
+  padding: .65rem .75rem;
+  border: 0;
+  border-radius: .6rem;
+  background: transparent;
+  color: #312e81;
+  font: inherit;
+  font-size: .8rem;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.export-dropdown-option:hover {
+  background: #f5f3ff;
+}
+
+@media (max-width: 639px) {
+  .export-dropdown-menu {
+    right: 0;
+    left: auto;
+    min-width: min(12rem, calc(100vw - 2rem));
+  }
+}

@@ -17,10 +17,11 @@ test("dashboard sections default to full-width placement with responsive card sp
   assert.match(layoutCss, /\.dashboard-container > \.metrics-card\s*\{\s*grid-column:\s*span 8;/);
 });
 
-test("network history filter controls are outside the history toolbar", () => {
-  assert.match(
-    html,
-    /id="exportJSON"[\s\S]*?<\/button>\s*<\/div>\s*<\/div>\s*<div\s+class="history-filters"/
-  );
+test("network history export actions are grouped in an accessible dropdown", () => {
+  assert.match(html, /<details class="export-dropdown">[\s\S]*?<summary[^>]*>[\s\S]*?Export[\s\S]*?<\/summary>/);
+  assert.match(html, /id="exportCSV"[^>]*>[\s\S]*?Export as CSV[\s\S]*?<\/button>/);
+  assert.match(html, /id="exportJSON"[^>]*>[\s\S]*?Export as JSON[\s\S]*?<\/button>/);
+  assert.match(html, /role="group" aria-label="Choose export format"/);
   assert.match(html, /class="history-toolbar flex/);
+  assert.match(html, /class="export-dropdown-menu"/);
 });
