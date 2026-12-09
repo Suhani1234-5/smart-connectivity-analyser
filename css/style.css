@@ -1098,3 +1098,212 @@ select.control-btn {
     min-width: min(12rem, calc(100vw - 2rem));
   }
 }
+
+/* =========================================================
+   PRINTABLE DIAGNOSTIC SESSION REPORT
+   Hidden on screen so normal dashboard appearance is unchanged;
+   rendered exclusively in print / print-to-PDF mode.
+   ========================================================= */
+
+.printable-report {
+  display: none;
+}
+
+@media print {
+  @page {
+    size: auto;
+    margin: 16mm;
+  }
+
+  html,
+  body {
+    background: #ffffff !important;
+    background-image: none !important;
+    color: #0f172a !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    font-size: 11pt;
+    line-height: 1.45;
+  }
+
+  .skip-link,
+  .dashboard-header,
+  nav,
+  button,
+  select,
+  input,
+  .control-btn,
+  .export-dropdown,
+  #toast,
+  .dashboard-container,
+  .no-print {
+    display: none !important;
+  }
+
+  .printable-report {
+    display: block !important;
+    width: 100% !important;
+    max-width: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+    box-shadow: none !important;
+    border: 0 !important;
+    orphans: 3;
+    widows: 3;
+  }
+
+  .printable-report h1,
+  .printable-report h2,
+  .printable-report h3 {
+    color: #0f172a !important;
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+
+  .printable-report-header {
+    border-bottom: 2px solid #cbd5e1;
+    padding-bottom: 10pt;
+    margin-bottom: 14pt;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .printable-report-kicker {
+    margin: 0 0 2pt;
+    font-size: 9pt;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: #475569;
+  }
+
+  .printable-report-title {
+    margin: 0;
+    font-size: 18pt;
+    font-weight: 800;
+  }
+
+  .printable-report-subtitle {
+    margin: 4pt 0 0;
+    font-size: 10pt;
+    color: #334155;
+  }
+
+  .printable-report-meta {
+    margin-top: 8pt;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6pt 18pt;
+    font-size: 9.5pt;
+    color: #334155;
+  }
+
+  .printable-report-section {
+    margin-top: 14pt;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .printable-report-section-title {
+    margin: 0 0 8pt;
+    font-size: 12pt;
+    font-weight: 700;
+    border-bottom: 1px solid #e2e8f0;
+    padding-bottom: 4pt;
+  }
+
+  .printable-report-summary-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8pt 14pt;
+    margin: 0;
+  }
+
+  .printable-report-summary-item {
+    border: 1px solid #cbd5e1;
+    border-radius: 6pt;
+    padding: 8pt 10pt;
+    background: #f8fafc !important;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .printable-report-summary-item dt {
+    margin: 0;
+    font-size: 8.5pt;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: #475569;
+  }
+
+  .printable-report-summary-item dd {
+    margin: 3pt 0 0;
+    font-size: 11pt;
+    font-weight: 700;
+    color: #0f172a;
+  }
+
+  .printable-report-table {
+    width: 100%;
+    border-collapse: collapse;
+    margin-top: 4pt;
+    font-size: 10pt;
+  }
+
+  .printable-report-table thead {
+    display: table-header-group;
+  }
+
+  .printable-report-table tr {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .printable-report-table th,
+  .printable-report-table td {
+    border: 1px solid #cbd5e1;
+    padding: 7pt 9pt;
+    text-align: left;
+    vertical-align: top;
+  }
+
+  .printable-report-table th {
+    background: #f1f5f9 !important;
+    font-size: 9pt;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    color: #334155;
+  }
+
+  .printable-report-value-unavailable {
+    font-style: italic;
+    color: #475569;
+  }
+
+  .printable-report-note {
+    margin-top: 10pt;
+    padding: 8pt 10pt;
+    border: 1px solid #cbd5e1;
+    border-left: 3pt solid #475569;
+    background: #f8fafc !important;
+    font-size: 9.5pt;
+    color: #334155;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .printable-report-footer {
+    margin-top: 18pt;
+    padding-top: 8pt;
+    border-top: 1px solid #cbd5e1;
+    font-size: 8.5pt;
+    color: #475569;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+}

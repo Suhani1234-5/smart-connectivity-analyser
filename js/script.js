@@ -40,6 +40,8 @@ let downtimeSeconds = 0;
 let currentLocation = null;
 let sessionTests = [];
 let selectedHistoryIds = new Set();
+let selectedReportSessionId = null;
+const sessionReportMetadataById = new Map();
 let savedLocations = [];
 let metricsRestoredFromHistory = false;
 let offlineClearedMetrics = false;
@@ -323,7 +325,7 @@ async function initializeApplication() {
    ========================================================= */
 
 function closeExportDropdown(button) {
-    const dropdown = button.closest(".export-dropdown");
+    const dropdown = button?.closest?.(".export-dropdown");
     if (!dropdown) return;
 
     dropdown.open = false;
@@ -345,6 +347,20 @@ function setupButtons() {
         closeExportDropdown(event.currentTarget);
         exportDiagnosticToJSON();
     });
+    $("printReport")?.addEventListener("click", (event) => {
+        closeExportDropdown(event.currentTarget);
+        printDiagnosticReport();
+    });
+
+    if (
+        typeof window !== "undefined" &&
+        typeof window.addEventListener === "function"
+    ) {
+        if (typeof window.removeEventListener === "function") {
+            window.removeEventListener("beforeprint", syncPrintableReportFromSelection);
+        }
+        window.addEventListener("beforeprint", syncPrintableReportFromSelection);
+    }
 
     $("historyRetention")?.addEventListener("change", (event) => {
         void updateHistoryRetentionPolicy(event.target.value);
@@ -360,6 +376,7 @@ function setupButtons() {
             });
         }
         renderHistoryRecords(sessionTests);
+        syncPrintableReportFromSelection();
     });
 
     $("historyRecordsList")?.addEventListener("change", (event) => {
@@ -370,6 +387,18 @@ function setupButtons() {
         if (checkbox.checked) selectedHistoryIds.add(id);
         else selectedHistoryIds.delete(id);
         updateHistorySelectionControls();
+        syncPrintableReportFromSelection();
+    });
+
+    $("historyRecordsList")?.addEventListener("click", (event) => {
+        const printButton = event.target.closest?.("button[data-print-history-id]");
+        if (!printButton) return;
+        const id = Number(printButton.dataset.printHistoryId);
+        if (!Number.isSafeInteger(id) || id <= 0) return;
+        const record = sessionTests.find((item) => item.id === id);
+        if (!record) return;
+        selectedReportSessionId = id;
+        printDiagnosticReport(record);
     });
 
     $("deleteSelectedHistory")?.addEventListener("click", () => {
@@ -470,7 +499,8 @@ const _networkStatus =
             isDeviceOffline: globalThis.isDeviceOffline,
             resolveConnectivityIndicator: globalThis.resolveConnectivityIndicator,
             resolveDashboardDisplayState: globalThis.resolveDashboardDisplayState,
-            normalizePacketLossMethod: globalThis.normalizePacketLossMethod
+            normalizePacketLossMethod: globalThis.normalizePacketLossMethod,
+            describePacketLossMethod: globalThis.describePacketLossMethod
         };
 
 var {
@@ -479,7 +509,8 @@ var {
     isDeviceOffline,
     resolveConnectivityIndicator,
     resolveDashboardDisplayState,
-    normalizePacketLossMethod
+    normalizePacketLossMethod,
+    describePacketLossMethod
 } = _networkStatus;
 
 function clearLiveMetrics() {
@@ -1872,11 +1903,11 @@ function renderHistoryRecords(records = sessionTests) {
     }
 
     visibleRecords.slice().reverse().forEach((item) => {
-        const row = document.createElement("label");
-        row.className = "flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white/55 px-3 py-2.5 text-xs cursor-pointer hover:bg-white/80";
+        const row = document.createElement("div");
+        row.className = "flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white/55 px-3 py-2.5 text-xs hover:bg-white/80";
 
-        const left = document.createElement("span");
-        left.className = "flex items-start gap-2.5 min-w-0";
+        const left = document.createElement("label");
+        left.className = "flex items-start gap-2.5 min-w-0 flex-1 cursor-pointer";
 
         const checkbox = document.createElement("input");
         checkbox.type = "checkbox";
@@ -1896,6 +1927,9 @@ function renderHistoryRecords(records = sessionTests) {
         details.append(time, network);
         left.append(checkbox, details);
 
+        const right = document.createElement("span");
+        right.className = "flex flex-wrap items-center gap-2 sm:justify-end";
+
         const metrics = document.createElement("span");
         metrics.className = "font-semibold text-slate-600 sm:text-right";
         const download = item.download_mbps == null ? "—" : `${Number(item.download_mbps).toFixed(1)} Mbps`;
@@ -1903,7 +1937,15 @@ function renderHistoryRecords(records = sessionTests) {
         const score = item.connectivity_score == null ? "—" : `${Number(item.connectivity_score).toFixed(0)} score`;
         metrics.textContent = `Down ${download} · Ping ${ping} · ${score}`;
 
-        row.append(left, metrics);
+        const printButton = document.createElement("button");
+        printButton.type = "button";
+        printButton.className = "control-btn !min-h-0 !py-1 !px-2.5 text-[11px]";
+        printButton.dataset.printHistoryId = String(item.id);
+        printButton.setAttribute("aria-label", `Print report for session ${item.id}`);
+        printButton.textContent = "Print report";
+
+        right.append(metrics, printButton);
+        row.append(left, right);
         container.appendChild(row);
     });
 
@@ -2021,6 +2063,12 @@ async function deleteSelectedHistoryRecords() {
         }
         const result = await response.json();
         selectedHistoryIds.clear();
+        ids.forEach((id) => {
+            sessionReportMetadataById.delete(id);
+            if (selectedReportSessionId === id) {
+                selectedReportSessionId = null;
+            }
+        });
         await loadNetworkHistory();
         setHistoryFilterMessage(
             `Deleted ${result.deleted_count} record(s) from local SQLite. Existing exports and external copies are unchanged.`
@@ -2048,6 +2096,8 @@ async function deleteAllNetworkHistory() {
         }
         const result = await response.json();
         selectedHistoryIds.clear();
+        selectedReportSessionId = null;
+        sessionReportMetadataById.clear();
         await loadNetworkHistory();
         setHistoryFilterMessage(
             `Deleted ${result.deleted_count} record(s) from local SQLite. Existing exports and external copies are unchanged.`
@@ -2172,7 +2222,14 @@ async function loadNetworkHistory(range = null) {
                 Number.isFinite(Date.parse(item.timestamp))
             );
         selectedHistoryIds.clear();
+        if (
+            selectedReportSessionId !== null &&
+            !sessionTests.some((item) => item.id === selectedReportSessionId)
+        ) {
+            selectedReportSessionId = null;
+        }
         renderHistoryRecords(sessionTests);
+        syncPrintableReportFromSelection();
 
         if (sessionTests.length === 0) {
             updateHistoryChart([], "all");
@@ -2259,7 +2316,9 @@ async function loadNetworkHistory(range = null) {
 
         sessionTests = [];
         selectedHistoryIds.clear();
+        selectedReportSessionId = null;
         renderHistoryRecords([]);
+        syncPrintableReportFromSelection();
 
         updateHistoryChart([], "all");
 
@@ -2924,6 +2983,9 @@ async function startNetworkTest() {
 
         // Do not add a measurement to visible history until SQLite confirms
         // that the backend committed it.
+        const sessionProfile = profile
+            ? { id: profile.id, label: profile.label }
+            : { id: "standard", label: "Standard Test" };
         let historySaved = outcome?.state === "error";
 
         if (outcome?.state !== "error") {
@@ -2931,6 +2993,10 @@ async function startNetworkTest() {
 
             if (savedId !== null) {
                 historySaved = true;
+                sessionReportMetadataById.set(savedId, {
+                    profile: sessionProfile,
+                    packetLossMethod: currentMetrics.packetLossMethod ?? null
+                });
 
                 const localHistoryItem = normalizeHistoryItem({
                     ...entry,
@@ -2952,7 +3018,8 @@ async function startNetworkTest() {
         preserveLastCompletedDiagnostic(
             outcome,
             currentMetrics,
-            lastTestTime
+            lastTestTime,
+            { profile: sessionProfile }
         );
 
         const outcomeMessage = describeOutcome(profile, outcome);
@@ -3034,12 +3101,15 @@ async function startNetworkTest() {
         }
     }
 }
-function preserveLastCompletedDiagnostic(outcome, metrics, timestamp) {
+function preserveLastCompletedDiagnostic(outcome, metrics, timestamp, options = {}) {
     if (outcome?.state === "error") return;
+    const profileOption = options.profile ?? metrics?.profile ?? null;
     lastCompletedDiagnostic = {
         ...metrics,
-        timestamp
+        timestamp,
+        ...(profileOption ? { profile: profileOption } : {})
     };
+    syncPrintableReportFromSelection();
 }
 /* =========================================================
    DIAGNOSTIC PROFILES
@@ -5249,6 +5319,649 @@ const metrics = {
         metrics
     };
 }
+
+/* =========================================================
+   PRINTABLE DIAGNOSTIC SESSION REPORT
+   ========================================================= */
+
+function mergeSessionReportMetadata(session) {
+    if (!session || typeof session !== "object") return null;
+
+    const rawId = session.id;
+    const id =
+        rawId !== undefined &&
+        rawId !== null &&
+        Number.isSafeInteger(Number(rawId)) &&
+        Number(rawId) > 0
+            ? Number(rawId)
+            : null;
+
+    const stored = id !== null ? sessionReportMetadataById.get(id) : null;
+    if (!stored) return { ...session };
+
+    return {
+        ...session,
+        profile: session.profile ?? stored.profile ?? null,
+        packetLossMethod:
+            session.packetLossMethod ??
+            session.packet_loss_method ??
+            session.method ??
+            stored.packetLossMethod ??
+            null
+    };
+}
+
+function resolveDiagnosticProfileLabel(session) {
+    if (!session || typeof session !== "object") return "Unavailable";
+
+    const rawProfile =
+        session.profile ??
+        session.diagnostic_profile ??
+        session.profile_label ??
+        session.profileName ??
+        null;
+
+    if (rawProfile && typeof rawProfile === "object") {
+        if (typeof rawProfile.label === "string" && rawProfile.label.trim() !== "") {
+            return rawProfile.label.trim();
+        }
+        if (typeof rawProfile.id === "string" && rawProfile.id.trim() !== "") {
+            const id = rawProfile.id.trim();
+            if (id === "standard") return "Standard Test";
+            const matched = diagnosticProfiles.find((p) => p.id === id);
+            return matched?.label || id;
+        }
+        return "Unavailable";
+    }
+
+    if (typeof rawProfile === "string" && rawProfile.trim() !== "") {
+        const value = rawProfile.trim();
+        if (value === "standard") return "Standard Test";
+        const matched = diagnosticProfiles.find((p) => p.id === value);
+        return matched?.label || value;
+    }
+
+    return "Unavailable";
+}
+
+function resolveReportScoreStatus(score) {
+    if (score === null || typeof score !== "number" || !Number.isFinite(score)) {
+        return "Unavailable";
+    }
+    if (score >= 80) return "Excellent";
+    if (score >= 60) return "Good";
+    if (score >= 40) return "Fair";
+    return "Poor";
+}
+
+function resolveReportMeasurementMethod(session, packetLoss) {
+    if (packetLoss === null) {
+        return {
+            method: null,
+            label: "Unavailable",
+            detail: ""
+        };
+    }
+
+    const rawMethod =
+        session?.packetLossMethod ??
+        session?.packet_loss_method ??
+        session?.method ??
+        session?.measurementMethod ??
+        session?.measurement_method ??
+        null;
+
+    const normalized = normalizePacketLossMethod(rawMethod);
+    if (normalized) {
+        return describePacketLossMethod(normalized);
+    }
+
+    if (typeof rawMethod === "string" && rawMethod.trim() !== "") {
+        return {
+            method: rawMethod.trim(),
+            label: rawMethod.trim(),
+            detail: ""
+        };
+    }
+
+    return {
+        method: null,
+        label: "Unavailable",
+        detail: ""
+    };
+}
+
+function formatReportTimestamp(rawTimestamp) {
+    if (typeof rawTimestamp !== "string" || rawTimestamp.trim() === "") {
+        return { iso: null, display: "Unavailable" };
+    }
+    const parsed = Date.parse(rawTimestamp);
+    if (!Number.isFinite(parsed)) {
+        return { iso: null, display: "Unavailable" };
+    }
+    const date = new Date(parsed);
+    const iso = date.toISOString();
+    return {
+        iso,
+        display: `${date.toLocaleString()} (${iso})`
+    };
+}
+
+function buildDiagnosticReportData(session, options = {}) {
+    const sourceSession = session && typeof session === "object" ? session : {};
+
+    const download = firstValidMeasurement([
+        sourceSession.download,
+        sourceSession.download_mbps,
+        sourceSession.downloadSpeed
+    ]);
+    const upload = firstValidMeasurement([
+        sourceSession.upload,
+        sourceSession.upload_mbps,
+        sourceSession.uploadSpeed
+    ]);
+    const ping = firstValidMeasurement([
+        sourceSession.ping,
+        sourceSession.ping_ms
+    ]);
+    const jitter = firstValidMeasurement([
+        sourceSession.jitter,
+        sourceSession.jitter_ms
+    ]);
+    const packetLoss = firstValidMeasurement(
+        [
+            sourceSession.packetLoss,
+            sourceSession.packet_loss,
+            sourceSession.packet_loss_percent
+        ],
+        100
+    );
+    const score = firstValidMeasurement(
+        [sourceSession.score, sourceSession.connectivity_score],
+        100
+    );
+
+    const rawId = sourceSession.id;
+    const sessionId =
+        rawId !== undefined &&
+        rawId !== null &&
+        Number.isSafeInteger(Number(rawId)) &&
+        Number(rawId) > 0
+            ? Number(rawId)
+            : null;
+
+    const rawNetworkType =
+        sourceSession.networkType ?? sourceSession.network_type ?? null;
+    const networkType =
+        typeof rawNetworkType === "string" && rawNetworkType.trim() !== ""
+            ? rawNetworkType.trim()
+            : "Unavailable";
+
+    const timestampInfo = formatReportTimestamp(
+        sourceSession.timestamp ??
+            sourceSession.created_at ??
+            sourceSession.time ??
+            null
+    );
+    const generatedInfo = formatReportTimestamp(
+        options.generatedAt || new Date().toISOString()
+    );
+
+    const metrics = [
+        {
+            key: "download",
+            label: "Download Speed",
+            unit: "Mbps",
+            value: download,
+            available: download !== null,
+            display: download === null ? "Unavailable" : formatNetworkMetric("download", download)
+        },
+        {
+            key: "upload",
+            label: "Upload Speed",
+            unit: "Mbps",
+            value: upload,
+            available: upload !== null,
+            display: upload === null ? "Unavailable" : formatNetworkMetric("upload", upload)
+        },
+        {
+            key: "ping",
+            label: "Ping (Latency)",
+            unit: "ms",
+            value: ping,
+            available: ping !== null,
+            display: ping === null ? "Unavailable" : formatNetworkMetric("ping", ping)
+        },
+        {
+            key: "jitter",
+            label: "Jitter",
+            unit: "ms",
+            value: jitter,
+            available: jitter !== null,
+            display: jitter === null ? "Unavailable" : formatNetworkMetric("jitter", jitter)
+        },
+        {
+            key: "packetLoss",
+            label: "Packet Loss",
+            unit: "%",
+            value: packetLoss,
+            available: packetLoss !== null,
+            display: packetLoss === null ? "Unavailable" : formatNetworkMetric("packetLoss", packetLoss)
+        }
+    ];
+
+    const availableCount = metrics.filter((metric) => metric.available).length;
+    const unavailableMetrics = metrics
+        .filter((metric) => !metric.available)
+        .map((metric) => metric.label);
+
+    const resultStatus =
+        availableCount === metrics.length
+            ? "Complete"
+            : availableCount > 0
+                ? "Partial"
+                : "Unavailable";
+
+    const scoreDisplay =
+        score === null
+            ? "Unavailable"
+            : `${Number.isInteger(score) ? score : Number(score.toFixed(1))} / 100`;
+
+    const isSelectedHistory =
+        options.source === "selected-history" || sessionId !== null;
+    const sessionLabel = isSelectedHistory
+        ? sessionId !== null
+            ? `Selected Diagnostic Session (#${sessionId})`
+            : "Selected Diagnostic Session"
+        : "Latest Diagnostic Session";
+
+    const hasAnyUnavailable = unavailableMetrics.length > 0 || score === null;
+
+    return {
+        title: "Smart Connectivity Analyser",
+        subtitle: "Diagnostic Session Report",
+        sessionLabel,
+        sessionId,
+        timestamp: timestampInfo.iso,
+        timestampDisplay: timestampInfo.display,
+        generatedAt: generatedInfo.iso,
+        generatedAtDisplay: generatedInfo.display,
+        diagnosticProfile: resolveDiagnosticProfileLabel(sourceSession),
+        networkType,
+        score,
+        scoreDisplay,
+        qualityStatus: resolveReportScoreStatus(score),
+        measurementMethod: resolveReportMeasurementMethod(sourceSession, packetLoss),
+        resultStatus,
+        unavailableMetrics,
+        unavailableNote: hasAnyUnavailable
+            ? "Items marked Unavailable were not measured or recorded for this session and are not represented as 0."
+            : "",
+        metrics
+    };
+}
+
+function getLatestHistorySession(records = sessionTests) {
+    if (!Array.isArray(records) || records.length === 0) return null;
+
+    let latest = null;
+    let latestTime = -Infinity;
+
+    records.forEach((item) => {
+        if (!item || typeof item !== "object") return;
+        const parsed = Date.parse(item.timestamp);
+        const scoreTime = Number.isFinite(parsed) ? parsed : -Infinity;
+        if (latest === null || scoreTime >= latestTime) {
+            latest = item;
+            latestTime = scoreTime;
+        }
+    });
+
+    return latest;
+}
+
+function resolveReportSession({ sessionOverride = null } = {}) {
+    if (sessionOverride && typeof sessionOverride === "object") {
+        const merged = mergeSessionReportMetadata(sessionOverride);
+        const hasId =
+            merged?.id !== undefined &&
+            merged?.id !== null &&
+            Number.isSafeInteger(Number(merged.id)) &&
+            Number(merged.id) > 0;
+        return {
+            ok: true,
+            session: merged,
+            source: hasId ? "selected-history" : "latest-diagnostic"
+        };
+    }
+
+    if (selectedHistoryIds.size > 1) {
+        return {
+            ok: false,
+            reason: "multiple-selected",
+            message: "Select only one diagnostic session to print."
+        };
+    }
+
+    if (selectedHistoryIds.size === 1) {
+        const selectedId = Array.from(selectedHistoryIds)[0];
+        const selected = sessionTests.find((item) => item.id === selectedId);
+        if (selected) {
+            return {
+                ok: true,
+                session: mergeSessionReportMetadata(selected),
+                source: "selected-history"
+            };
+        }
+    }
+
+    if (selectedReportSessionId !== null) {
+        const selected = sessionTests.find((item) => item.id === selectedReportSessionId);
+        if (selected) {
+            return {
+                ok: true,
+                session: mergeSessionReportMetadata(selected),
+                source: "selected-history"
+            };
+        }
+    }
+
+    if (lastCompletedDiagnostic) {
+        return {
+            ok: true,
+            session: mergeSessionReportMetadata(lastCompletedDiagnostic),
+            source: "latest-diagnostic"
+        };
+    }
+
+    const latestHistory = getLatestHistorySession(sessionTests);
+    if (latestHistory) {
+        return {
+            ok: true,
+            session: mergeSessionReportMetadata(latestHistory),
+            source: "latest-history"
+        };
+    }
+
+    return {
+        ok: false,
+        reason: "empty",
+        message: "No diagnostic session available to print."
+    };
+}
+
+function createReportMetaRow(labelText, timestampIso, displayText) {
+    const span = document.createElement("span");
+    const strong = document.createElement("strong");
+    strong.textContent = `${labelText}: `;
+    span.appendChild(strong);
+
+    if (timestampIso) {
+        const time = document.createElement("time");
+        time.dateTime = timestampIso;
+        time.textContent = displayText;
+        span.appendChild(time);
+    } else {
+        const text = document.createElement("span");
+        text.className = "printable-report-value-unavailable";
+        text.textContent = displayText;
+        span.appendChild(text);
+    }
+
+    return span;
+}
+
+function createReportSummaryItem(label, value, isUnavailable = false, detail = "") {
+    const wrapper = document.createElement("div");
+    wrapper.className = "printable-report-summary-item";
+
+    const dt = document.createElement("dt");
+    dt.textContent = label;
+
+    const dd = document.createElement("dd");
+    if (isUnavailable) {
+        dd.className = "printable-report-value-unavailable";
+    }
+    dd.textContent = detail ? `${value} (${detail})` : value;
+
+    wrapper.append(dt, dd);
+    return wrapper;
+}
+
+function renderPrintableReport(reportData, emptyMessage = null) {
+    const container = $("printableReport");
+    if (
+        !container ||
+        typeof container.replaceChildren !== "function" ||
+        typeof document === "undefined" ||
+        typeof document.createElement !== "function"
+    ) {
+        return null;
+    }
+
+    container.replaceChildren();
+
+    if (!reportData) {
+        const empty = document.createElement("div");
+        empty.className = "printable-report-empty";
+
+        const heading = document.createElement("h1");
+        heading.className = "printable-report-title";
+        heading.textContent = "Smart Connectivity Analyser — Diagnostic Session Report";
+
+        const message = document.createElement("p");
+        message.className = "printable-report-subtitle";
+        message.textContent =
+            emptyMessage ||
+            "No diagnostic session selected or completed yet. Run a connectivity test or select a session from Network History before printing.";
+
+        empty.append(heading, message);
+        container.appendChild(empty);
+        return container;
+    }
+
+    const header = document.createElement("header");
+    header.className = "printable-report-header";
+
+    const kicker = document.createElement("p");
+    kicker.className = "printable-report-kicker";
+    kicker.textContent = reportData.title;
+
+    const title = document.createElement("h1");
+    title.className = "printable-report-title";
+    title.textContent = reportData.subtitle;
+
+    const subtitle = document.createElement("p");
+    subtitle.className = "printable-report-subtitle";
+    subtitle.textContent = reportData.sessionLabel;
+
+    const meta = document.createElement("div");
+    meta.className = "printable-report-meta";
+    meta.append(
+        createReportMetaRow("Session timestamp", reportData.timestamp, reportData.timestampDisplay),
+        createReportMetaRow("Report generated", reportData.generatedAt, reportData.generatedAtDisplay)
+    );
+
+    header.append(kicker, title, subtitle, meta);
+
+    const summarySection = document.createElement("section");
+    summarySection.className = "printable-report-section";
+    summarySection.setAttribute("aria-label", "Session summary");
+
+    const summaryHeading = document.createElement("h2");
+    summaryHeading.className = "printable-report-section-title";
+    summaryHeading.textContent = "Session Summary";
+
+    const summaryGrid = document.createElement("dl");
+    summaryGrid.className = "printable-report-summary-grid";
+    summaryGrid.append(
+        createReportSummaryItem(
+            "Connectivity Score",
+            reportData.scoreDisplay,
+            reportData.score === null
+        ),
+        createReportSummaryItem(
+            "Quality Status",
+            reportData.qualityStatus,
+            reportData.qualityStatus === "Unavailable"
+        ),
+        createReportSummaryItem(
+            "Diagnostic Profile",
+            reportData.diagnosticProfile,
+            reportData.diagnosticProfile === "Unavailable"
+        ),
+        createReportSummaryItem(
+            "Network Type",
+            reportData.networkType,
+            reportData.networkType === "Unavailable"
+        ),
+        createReportSummaryItem(
+            "Measurement Method",
+            reportData.measurementMethod.label,
+            reportData.measurementMethod.label === "Unavailable",
+            reportData.measurementMethod.detail
+        ),
+        createReportSummaryItem(
+            "Result Completeness",
+            reportData.resultStatus,
+            reportData.resultStatus === "Unavailable"
+        )
+    );
+
+    summarySection.append(summaryHeading, summaryGrid);
+
+    const metricsSection = document.createElement("section");
+    metricsSection.className = "printable-report-section";
+    metricsSection.setAttribute("aria-label", "Measured metrics");
+
+    const metricsHeading = document.createElement("h2");
+    metricsHeading.className = "printable-report-section-title";
+    metricsHeading.textContent = "Measured Metrics";
+
+    const table = document.createElement("table");
+    table.className = "printable-report-table";
+
+    const thead = document.createElement("thead");
+    const headRow = document.createElement("tr");
+    ["Metric", "Value", "Status"].forEach((col) => {
+        const th = document.createElement("th");
+        th.scope = "col";
+        th.textContent = col;
+        headRow.appendChild(th);
+    });
+    thead.appendChild(headRow);
+
+    const tbody = document.createElement("tbody");
+    reportData.metrics.forEach((metric) => {
+        const tr = document.createElement("tr");
+
+        const nameCell = document.createElement("td");
+        nameCell.textContent = metric.label;
+
+        const valueCell = document.createElement("td");
+        valueCell.textContent = metric.display;
+        if (!metric.available) {
+            valueCell.className = "printable-report-value-unavailable";
+        }
+
+        const statusCell = document.createElement("td");
+        statusCell.textContent = metric.available ? "Available" : "Unavailable";
+        if (!metric.available) {
+            statusCell.className = "printable-report-value-unavailable";
+        }
+
+        tr.append(nameCell, valueCell, statusCell);
+        tbody.appendChild(tr);
+    });
+
+    table.append(thead, tbody);
+    metricsSection.append(metricsHeading, table);
+
+    if (reportData.unavailableNote) {
+        const note = document.createElement("p");
+        note.className = "printable-report-note";
+        note.textContent = reportData.unavailableNote;
+        metricsSection.appendChild(note);
+    }
+
+    const footer = document.createElement("footer");
+    footer.className = "printable-report-footer";
+    footer.textContent =
+        "Single-session diagnostic report · Smart Connectivity Analyser";
+
+    container.append(header, summarySection, metricsSection, footer);
+    return container;
+}
+
+function syncPrintableReportFromSelection() {
+    const resolved = resolveReportSession();
+    if (!resolved.ok) {
+        renderPrintableReport(
+            null,
+            resolved.reason === "multiple-selected" ? resolved.message : null
+        );
+        return null;
+    }
+
+    const reportData = buildDiagnosticReportData(resolved.session, {
+        source: resolved.source
+    });
+    renderPrintableReport(reportData);
+    return reportData;
+}
+
+function selectHistoryRecordForReport(historyId) {
+    if (historyId === null || historyId === undefined) {
+        selectedReportSessionId = null;
+        syncPrintableReportFromSelection();
+        return null;
+    }
+
+    const id = Number(historyId);
+    if (!Number.isSafeInteger(id) || id <= 0) {
+        return null;
+    }
+
+    const record = sessionTests.find((item) => item.id === id) || null;
+    selectedReportSessionId = record ? id : null;
+    syncPrintableReportFromSelection();
+    return record ? mergeSessionReportMetadata(record) : null;
+}
+
+function printDiagnosticReport(sessionOverride = null) {
+    const resolved = resolveReportSession({ sessionOverride });
+    if (!resolved.ok) {
+        showToast(resolved.message);
+        return false;
+    }
+
+    const reportData = buildDiagnosticReportData(resolved.session, {
+        source: resolved.source
+    });
+    renderPrintableReport(reportData);
+
+    const printFn =
+        typeof window !== "undefined" && typeof window.print === "function"
+            ? window.print.bind(window)
+            : typeof globalThis !== "undefined" &&
+                typeof globalThis.print === "function"
+                ? globalThis.print.bind(globalThis)
+                : null;
+
+    if (!printFn) {
+        showToast("Print is not supported in this browser.");
+        return false;
+    }
+
+    try {
+        printFn();
+        return true;
+    } catch (error) {
+        console.error("Print report failed:", error);
+        showToast("Could not open print dialog.");
+        return false;
+    }
+}
 /* =========================================================
    CSV EXPORT
    ========================================================= */
@@ -5469,6 +6182,12 @@ const smartConnectivity = {
     findBetterArea,
     startNetworkTest,
     exportHistoryToCSV,
+    buildDiagnosticReportData,
+    resolveReportSession,
+    renderPrintableReport,
+    syncPrintableReportFromSelection,
+    selectHistoryRecordForReport,
+    printDiagnosticReport,
     validateHistoryFilterValues,
     calculateConnectivityScore: sharedCalculateConnectivityScore,
     getConnectivityStatus,
@@ -5497,6 +6216,12 @@ if (typeof window !== "undefined") {
 
     window.buildDiagnosticJSON = buildDiagnosticJSON;
     window.exportDiagnosticToJSON = exportDiagnosticToJSON;
+    window.buildDiagnosticReportData = buildDiagnosticReportData;
+    window.resolveReportSession = resolveReportSession;
+    window.renderPrintableReport = renderPrintableReport;
+    window.syncPrintableReportFromSelection = syncPrintableReportFromSelection;
+    window.selectHistoryRecordForReport = selectHistoryRecordForReport;
+    window.printDiagnosticReport = printDiagnosticReport;
     window.getConnectivityStatus =
         getConnectivityStatus;
 
@@ -5595,6 +6320,12 @@ if (typeof module !== "undefined" && module.exports) {
         updateHistorySelectionControls,
         buildDiagnosticJSON,
         exportDiagnosticToJSON,
+        buildDiagnosticReportData,
+        resolveReportSession,
+        renderPrintableReport,
+        syncPrintableReportFromSelection,
+        selectHistoryRecordForReport,
+        printDiagnosticReport,
         applyHistoryMetricFilter,
         smartConnectivity,
         detectLocation,

@@ -559,6 +559,10 @@
               <i class="fa-solid fa-file-code text-violet-600" aria-hidden="true"></i>
               Export as JSON
             </button>
+            <button id="printReport" type="button" class="export-dropdown-option">
+              <i class="fa-solid fa-print text-violet-600" aria-hidden="true"></i>
+              Print report
+            </button>
           </div>
         </details>
       </div>
@@ -982,6 +986,14 @@
   </section>
 
 </main>
+
+<!-- PRINTABLE DIAGNOSTIC SESSION REPORT (visible in @media print only) -->
+<section id="printableReport" class="printable-report" aria-label="Printable diagnostic session report">
+  <div class="printable-report-empty">
+    <h1>Smart Connectivity Analyser — Diagnostic Session Report</h1>
+    <p>No diagnostic session selected or completed yet. Run a connectivity test or select a session from Network History before printing.</p>
+  </div>
+</section>
 
 <!-- TOAST NOTIFICATION -->
 <div id="toast"
