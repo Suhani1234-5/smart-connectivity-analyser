@@ -234,6 +234,7 @@ The interactive API documentation at /docs is the source of truth for request an
 | PUT | `/api/alert-thresholds` | Update persisted network warning thresholds. |
 | POST | `/api/alert-thresholds/reset` | Restore default network warning thresholds. |
 | GET | `/api/dns-check` | Check whether the backend server can resolve a fixed hostname. |
+| GET | `/api/dns-check/compare` | Optional comparison of UDP DNS response times across configured public resolvers. |
 | GET | `/api/network-protocols` | Check IPv4 and IPv6 connectivity independently from the backend server. |
 | GET | `/api/diagnostic-profiles` | List the available diagnostic profiles. |
 | GET | `/api/network-quality` | Measure network quality using the backend ping test; accepts optional `profile` and `interface` query parameters. |
@@ -255,6 +256,8 @@ For request schemas and interactive endpoint testing, open `/docs` while the loc
 `/api/health/live` returns `200 {"status":"alive"}` while the API process is running. `/api/health/ready` returns `200` when the existing SQLite history database is usable and `503` when it is not. Its response contains `checks.database` and `optional.ai_models`. AI model availability is reported but does not change the status code. Neither endpoint runs network tests or model training.
 
 `GET /api/dns-check` reports whether the backend server can resolve a fixed public hostname and the lookup duration when available. The dashboard shows success, timeout, and resolver failure states alongside the network measurements. This diagnostic describes the backend host's resolver; it does not test the browser device's DNS settings.
+
+`GET /api/dns-check/compare` is an optional diagnostic that compares UDP query response times across a small configurable set of public resolvers (by default Cloudflare `1.1.1.1`, Google Public DNS `8.8.8.8`, and Quad9 `9.9.9.9`, configurable server-side via `DNS_COMPARISON_RESOLVERS`) using bounded timeouts. Each resolver reports its name, method (`udp`), explicit `ok`/`failed` status, and duration in milliseconds (`null` / `Unavailable` on timeout or unreachable, never `0`). It does not run during normal diagnostic profiles, leaves `GET /api/dns-check` unchanged, and never stores query contents or exposes resolved IPs or private DNS data. Comparison results depend on the backend host's location and current network conditions.
 
 `GET /api/network-protocols` reports a top-level `connected` flag and independent `ipv4` and `ipv6` results for the backend server's outbound network. Each protocol has a `status` of `available`, `unavailable`, or `unsupported`. Unavailable results use a safe `reason` such as `dns_failure`, `timeout`, or `connection_failure`. The check uses a fixed hostname and HTTPS port. This is a reachability probe for the backend host; it does not verify every destination or measure the browser device's ISP route.
 
@@ -382,7 +385,7 @@ When changing the dashboard or diagnostics, also verify the affected flow in a b
 
 ## Known limitations
 
-- Download/upload measurements run in the browser, while ping, DNS, and protocol reachability checks run from the backend host. These do not necessarily describe the same network path or device.
+- Download/upload measurements run in the browser, while ping, DNS, DNS resolver comparison, and protocol reachability checks run from the backend host. These do not necessarily describe the same network path or device. Public DNS resolver comparison results depend on server location and current network conditions.
 - Selecting a specific network interface is platform-dependent; automatic routing remains available.
 - Geolocation and saved map points depend on browser permissions, secure-context support, and browser storage availability.
 - Map rendering depends on Leaflet assets and the external OpenStreetMap tile service being reachable.
