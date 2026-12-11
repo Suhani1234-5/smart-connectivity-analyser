@@ -1098,3 +1098,66 @@ select.control-btn {
     min-width: min(12rem, calc(100vw - 2rem));
   }
 }
+
+/* =========================================================
+   OPTIONAL DNS RESOLVER COMPARISON
+   ========================================================= */
+
+.dns-comparison-panel {
+  border: 1px solid rgba(139, 92, 246, 0.18);
+  border-radius: 0.75rem;
+  background: rgba(255, 255, 255, 0.55);
+  padding: 0.75rem;
+  display: grid;
+  gap: 0.5rem;
+}
+
+.dns-comparison-panel[hidden] {
+  display: none;
+}
+
+.dns-comparison-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.35rem;
+}
+
+.dns-comparison-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.35rem 0.75rem;
+  padding: 0.45rem 0.6rem;
+  border-radius: 0.55rem;
+  background: rgba(255, 255, 255, 0.75);
+  border: 1px solid rgba(226, 232, 240, 0.9);
+  font-size: 0.75rem;
+}
+
+.dns-comparison-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-weight: 600;
+  color: #334155;
+}
+
+.dns-comparison-method {
+  font-size: 0.65rem;
+  font-weight: 700;
+  padding: 0.1rem 0.4rem;
+  border-radius: 999px;
+  background: #ede9fe;
+  color: #5b21b6;
+}
+
+.dns-comparison-status[data-status="ok"] {
+  color: #166534;
+}
+
+.dns-comparison-status[data-status="failed"] {
+  color: #9f1239;
+}

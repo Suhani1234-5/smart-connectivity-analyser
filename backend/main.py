@@ -56,7 +56,15 @@ import statistics
 import os
 from datetime import date, datetime, timedelta, timezone
 
-from backend.dns_check import check_dns
+from backend.dns_check import (
+    DNS_COMPARISON_TIMEOUT_SECONDS,
+    MAX_COMPARISON_TIMEOUT_SECONDS,
+    MIN_COMPARISON_TIMEOUT_SECONDS,
+    UnknownResolverError,
+    check_dns,
+    compare_dns_resolvers,
+    get_configured_resolvers,
+)
 
 from backend.network_thresholds import (
     THRESHOLD_UNITS,
@@ -956,6 +964,35 @@ def health_ready():
 def dns_check():
     # DNS failure is a measurement result, not a failure of the API itself.
     return check_dns()
+
+
+@app.get("/api/dns-check/compare")
+def dns_check_compare(
+    resolvers: str | None = Query(default=None, max_length=256),
+    timeout_seconds: float = Query(
+        default=DNS_COMPARISON_TIMEOUT_SECONDS,
+        ge=MIN_COMPARISON_TIMEOUT_SECONDS,
+        le=MAX_COMPARISON_TIMEOUT_SECONDS,
+    ),
+):
+    """Compare response times across configured public DNS resolvers."""
+    resolver_ids = None
+    if resolvers is not None and resolvers.strip():
+        resolver_ids = [item.strip() for item in resolvers.split(",") if item.strip()]
+    try:
+        return compare_dns_resolvers(
+            resolver_ids=resolver_ids,
+            timeout_seconds=timeout_seconds,
+        )
+    except UnknownResolverError as error:
+        valid = [item.id for item in get_configured_resolvers()]
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "error": f"Unknown DNS resolver '{error}'.",
+                "valid_resolvers": valid,
+            },
+        ) from error
 @app.get("/api/network-protocols")
 def network_protocols():
     """Report independent IPv4/IPv6 connectivity without changing ping data."""

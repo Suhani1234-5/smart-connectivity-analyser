@@ -345,6 +345,9 @@ function setupButtons() {
         closeExportDropdown(event.currentTarget);
         exportDiagnosticToJSON();
     });
+    $("compareDnsResolvers")?.addEventListener("click", () => {
+        void runDnsResolverComparison();
+    });
 
     $("historyRetention")?.addEventListener("change", (event) => {
         void updateHistoryRetentionPolicy(event.target.value);
@@ -3761,7 +3764,201 @@ function formatDnsStatus(result) {
     }[result.failure_category] || "lookup failed";
 
     return `Server DNS: ${category}${duration}.`;
-} async function runNetworkProtocolTest() {
+}
+
+function formatDnsComparisonEntry(entry) {
+    const item = entry && typeof entry === "object" ? entry : {};
+    const resolver =
+        typeof item.resolver === "string" && item.resolver.trim() !== ""
+            ? item.resolver.trim()
+            : typeof item.id === "string" && item.id.trim() !== ""
+                ? item.id.trim()
+                : "Unknown resolver";
+    const method =
+        typeof item.method === "string" && item.method.trim() !== ""
+            ? item.method.trim().toUpperCase()
+            : "Unavailable";
+    const isOk = item.status === "ok";
+    const hasDuration =
+        isOk &&
+        typeof item.duration_ms === "number" &&
+        Number.isFinite(item.duration_ms) &&
+        item.duration_ms >= 0;
+    const durationText = hasDuration
+        ? `${Number(item.duration_ms).toFixed(1)} ms`
+        : "Unavailable";
+
+    const failureLabels = {
+        timeout: "Timed out",
+        unreachable: "Unreachable",
+        resolver_unavailable: "Resolver unavailable",
+        not_found: "Hostname not found",
+        invalid_response: "Invalid response",
+        capacity_exhausted: "Capacity reached",
+        unknown: "Failed"
+    };
+    const statusText = isOk
+        ? "OK"
+        : `Failed (${failureLabels[item.failure_category] || "Failed"})`;
+
+    return {
+        id: item.id || resolver,
+        resolver,
+        method,
+        ok: isOk,
+        status: isOk ? "ok" : "failed",
+        statusText,
+        durationMs: hasDuration ? Number(item.duration_ms) : null,
+        durationText
+    };
+}
+
+function formatDnsComparison(payload) {
+    const defaultNote =
+        "Results reflect server-side lookups to public resolvers and depend on your location and current network conditions.";
+
+    if (
+        !payload ||
+        typeof payload !== "object" ||
+        !Array.isArray(payload.resolvers)
+    ) {
+        return {
+            ok: false,
+            summary: "DNS resolver comparison unavailable.",
+            rows: [],
+            note: defaultNote
+        };
+    }
+
+    const rows = payload.resolvers.map(formatDnsComparisonEntry);
+    const succeededRows = rows.filter((row) => row.ok && row.durationMs !== null);
+    let summaryText;
+
+    if (succeededRows.length > 0) {
+        const fastest = succeededRows.reduce((best, row) =>
+            row.durationMs < best.durationMs ? row : best
+        );
+        summaryText = `Fastest: ${fastest.resolver} (${fastest.durationText}) · ${succeededRows.length}/${rows.length} succeeded`;
+    } else if (rows.length > 0) {
+        summaryText = `All ${rows.length} tested public resolvers failed or timed out.`;
+    } else {
+        summaryText = "No public DNS resolvers configured.";
+    }
+
+    return {
+        ok: true,
+        summary: summaryText,
+        rows,
+        note:
+            typeof payload.note === "string" && payload.note.trim() !== ""
+                ? payload.note.trim()
+                : defaultNote
+    };
+}
+
+function renderDnsComparison(payload, errorMessage = null) {
+    const panel = $("dnsComparisonResult");
+    const summaryEl = $("dnsComparisonSummary");
+    const listEl = $("dnsComparisonList");
+    const noteEl = $("dnsComparisonNote");
+    if (!panel) return null;
+
+    panel.hidden = false;
+
+    if (errorMessage) {
+        if (summaryEl) summaryEl.textContent = errorMessage;
+        if (listEl && typeof listEl.replaceChildren === "function") {
+            listEl.replaceChildren();
+        }
+        if (noteEl) {
+            noteEl.textContent =
+                "Response times depend on your location and current network conditions.";
+        }
+        return panel;
+    }
+
+    const formatted = formatDnsComparison(payload);
+    if (summaryEl) summaryEl.textContent = formatted.summary;
+    if (noteEl) noteEl.textContent = formatted.note;
+
+    if (
+        listEl &&
+        typeof listEl.replaceChildren === "function" &&
+        typeof document !== "undefined" &&
+        typeof document.createElement === "function"
+    ) {
+        listEl.replaceChildren();
+        formatted.rows.forEach((row) => {
+            const li = document.createElement("li");
+            li.className = "dns-comparison-row";
+
+            const left = document.createElement("span");
+            left.className = "dns-comparison-meta";
+
+            const name = document.createElement("span");
+            name.textContent = row.resolver;
+
+            const methodBadge = document.createElement("span");
+            methodBadge.className = "dns-comparison-method";
+            methodBadge.textContent = row.method;
+
+            left.append(name, methodBadge);
+
+            const right = document.createElement("span");
+            right.className = "dns-comparison-status font-semibold";
+            right.dataset.status = row.status;
+            right.textContent = `${row.statusText} · ${row.durationText}`;
+
+            li.append(left, right);
+            listEl.appendChild(li);
+        });
+    }
+
+    return formatted;
+}
+
+async function runDnsResolverComparison(fetchImpl = fetch) {
+    const button = $("compareDnsResolvers");
+    if (button) {
+        button.setAttribute?.("aria-busy", "true");
+        button.textContent = "Comparing...";
+    }
+
+    const controller =
+        typeof AbortController !== "undefined" ? new AbortController() : null;
+    const timeout = controller
+        ? setTimeout(() => controller.abort(), 8000)
+        : null;
+
+    try {
+        const response = await fetchImpl(`${API_BASE}/dns-check/compare`, {
+            method: "GET",
+            cache: "no-store",
+            ...(controller ? { signal: controller.signal } : {})
+        });
+        if (!response.ok) {
+            throw new Error(`DNS comparison API returned ${response.status}`);
+        }
+        const payload = await response.json();
+        renderDnsComparison(payload);
+        return payload;
+    } catch (error) {
+        console.warn("DNS resolver comparison unavailable:", error.message);
+        renderDnsComparison(
+            null,
+            "DNS resolver comparison unavailable. Check backend connection and try again."
+        );
+        return null;
+    } finally {
+        if (timeout !== null) clearTimeout(timeout);
+        if (button) {
+            button.setAttribute?.("aria-busy", "false");
+            button.textContent = "Compare DNS resolvers";
+        }
+    }
+}
+
+async function runNetworkProtocolTest() {
     // A transient protocol-check failure (timeout, reset, 5xx) is
     // retried with bounded backoff (issue #78); the 5s per-attempt
     // timeout is unchanged. A permanent failure still ends as null,
@@ -5484,7 +5681,10 @@ const smartConnectivity = {
     resolveForecastRiskMeta,
     formatForecastRange,
     loadConnectivityForecast,
-    renderForecastSection
+    renderForecastSection,
+    formatDnsComparison,
+    renderDnsComparison,
+    runDnsResolverComparison
 };
 
 /* ─── Browser Exports ───────────────────────────────── */
@@ -5537,6 +5737,15 @@ if (typeof window !== "undefined") {
 
     window.loadConnectivityForecast =
         loadConnectivityForecast;
+
+    window.formatDnsComparison =
+        formatDnsComparison;
+
+    window.renderDnsComparison =
+        renderDnsComparison;
+
+    window.runDnsResolverComparison =
+        runDnsResolverComparison;
 }
 
 /* ─── Node.js Exports for Tests ─────────────────────── */
@@ -5608,6 +5817,9 @@ if (typeof module !== "undefined" && module.exports) {
         resolveNetworkType,
         detectNetworkType,
         formatDnsStatus,
+        formatDnsComparison,
+        renderDnsComparison,
+        runDnsResolverComparison,
         normalizeForecastResponse,
         resolveForecastRiskMeta,
         formatForecastRange,
